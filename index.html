@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f6f50">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-192.png">
+<title>Diário alimentar</title>
+<style>
+body{margin:0;padding-top:env(safe-area-inset-top,0px)}
+:root{--bg:#fff;--fg:#17211c;--mut:#5b6b63;--card:#eef5f1;--line:#c9ddd2;--acc:#1f6f50;--on:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101613;--fg:#e8efeb;--mut:#9db0a6;--card:#19241e;--line:#2f4138;--acc:#6fcfa5;--on:#08130d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101613;--fg:#e8efeb;--mut:#9db0a6;--card:#19241e;--line:#2f4138;--acc:#6fcfa5;--on:#08130d;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding-block:20px 32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-size:1.5rem;margin:0 0 12px;color:var(--acc)}
+h2{font-size:1rem;margin:0 0 4px;color:var(--acc)}
+section{background:var(--card);border-radius:12px;padding:12px;margin:12px 0}
+.item{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.item input[type=checkbox]{width:26px;height:26px;flex:none;accent-color:var(--acc)}
+.campos{flex:1;min-width:0;display:flex;flex-direction:column}
+.campos input{border:0;background:transparent;color:var(--fg);font:inherit;padding:1px 0;width:100%}
+.campos .q{color:var(--mut);font-size:16px}
+button,select,textarea,#peso{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+button{cursor:pointer;min-height:44px}
+.x{border:0;background:transparent;color:var(--mut);min-width:40px;padding:0}
+.mais{margin-top:8px;color:var(--acc)}
+textarea{width:100%;box-sizing:border-box}
+label{display:block;margin:12px 0 4px}
+#peso{width:8rem}
+.acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:20px}
+.principal{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600;flex:1}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Diário alimentar</h1>
+<label for="dia">Dia</label><select id="dia"></select>
+<div id="refeicoes"></div>
+<label for="anotacoes">Anotações</label><textarea id="anotacoes" rows="4"></textarea>
+<label for="peso">Peso (kg)</label><input id="peso" inputmode="decimal">
+<div class="acoes"><button class="principal" id="salvar">Salvar PDF</button><button id="nova">Nova ficha</button></div>
+<p id="aviso" role="status"></p>
+</main>
+<script src="pdf-lib.min.js"></script>
+<script>
+const FICHA=[["Café da manhã",[["Cuscuz cozido","150 g"],["Ovos","2 unidades"],["Banana","1 unidade"],["Leite","200 ml"]]],
+["Lanche da manhã",[["Mamão","150 g"],["Aveia","20 g"]]],
+["Almoço",[["Arroz cozido","150 g"],["Feijão cozido","100 g"],["Frango ou carne","120 g"],["Salada e legumes","À vontade"]]],
+["Lanche da tarde",[["Tapioca","80 g"],["Ovo","1 unidade"],["Fruta","1 unidade"]]],
+["Jantar",[["Arroz ou macaxeira","150 g"],["Feijão","100 g"],["Peixe ou frango","120 g"],["Legumes","À vontade"]]],
+["Ceia",[["Leite","200 ml"],["Banana","1 unidade"]]]];
+const DIAS=["Segunda-feira","Terça-feira","Quarta-feira","Quinta-feira","Sexta-feira","Sábado","Domingo"];
+const CHAVE="diario-rascunho";
+const $=id=>document.getElementById(id);
+const el=(tag,props={})=>Object.assign(document.createElement(tag),props);
+const hoje=()=>DIAS[(new Date().getDay()+6)%7];
+let estado;
+
+function novo(){return{dia:hoje(),anotacoes:"",peso:"",refeicoes:FICHA.map(([nome,itens])=>({nome,itens:itens.map(([a,q])=>({ok:false,a,q}))}))}}
+function guardar(){try{localStorage.setItem(CHAVE,JSON.stringify(estado))}catch(e){}}
+function ler(){try{const s=JSON.parse(localStorage.getItem(CHAVE));if(s&&Array.isArray(s.refeicoes))return s}catch(e){}return novo()}
+
+function desenhar(){
+  $("dia").value=estado.dia;$("anotacoes").value=estado.anotacoes;$("peso").value=estado.peso;
+  $("refeicoes").replaceChildren(...estado.refeicoes.map(r=>{
+    const s=el("section"),lista=el("div");
+    const linha=item=>{
+      const l=el("div",{className:"item"}),c=el("div",{className:"campos"});
+      const ok=el("input",{type:"checkbox",checked:item.ok,ariaLabel:"Comi"});
+      const a=el("input",{className:"a",value:item.a,placeholder:"Alimento",ariaLabel:"Alimento"});
+      const q=el("input",{className:"q",value:item.q,placeholder:"Quantidade",ariaLabel:"Quantidade"});
+      const x=el("button",{className:"x",textContent:"✕",ariaLabel:"Remover alimento"});
+      ok.onchange=()=>{item.ok=ok.checked;guardar()};
+      a.oninput=()=>{item.a=a.value;guardar()};
+      q.oninput=()=>{item.q=q.value;guardar()};
+      x.onclick=()=>{r.itens.splice(r.itens.indexOf(item),1);l.remove();guardar()};
+      c.append(a,q);l.append(ok,c,x);lista.append(l);return a;
+    };
+    r.itens.forEach(linha);
+    const mais=el("button",{className:"mais",textContent:"+ Adicionar alimento"});
+    mais.onclick=()=>{const item={ok:false,a:"",q:""};r.itens.push(item);linha(item).focus();guardar()};
+    s.append(el("h2",{textContent:r.nome}),lista,mais);return s;
+  }));
+}
+
+async function gerarPdf(agora){
+  const {PDFDocument,StandardFonts,rgb}=PDFLib;
+  const doc=await PDFDocument.create();
+  const normal=await doc.embedFont(StandardFonts.Helvetica),negrito=await doc.embedFont(StandardFonts.HelveticaBold);
+  const verde=rgb(.12,.44,.31),preto=rgb(.07,.07,.07),cinza=rgb(.8,.8,.8);
+  let pagina,y;
+  const nova=()=>{pagina=doc.addPage([595,842]);y=800};
+  const espaco=h=>{if(y-h<40)nova()};
+  // a fonte do PDF não tem emojis: troca o que ela não desenha por "?"
+  const aceitos=new Set(normal.getCharacterSet());
+  const limpar=t=>[...t.normalize("NFC")].map(c=>aceitos.has(c.codePointAt(0))?c:/\s/.test(c)?" ":"?").join("");
+  const quebrar=(t,fonte,tam,larg)=>t.split("\n").flatMap(par=>{
+    const linhas=[];let atual="";
+    for(const palavra of limpar(par).split(" ")){
+      const tentativa=atual?atual+" "+palavra:palavra;
+      if(fonte.widthOfTextAtSize(tentativa,tam)<=larg){atual=tentativa;continue}
+      if(atual)linhas.push(atual);
+      atual="";
+      for(const c of palavra){if(fonte.widthOfTextAtSize(atual+c,tam)>larg){linhas.push(atual);atual=""}atual+=c}
+    }
+    linhas.push(atual);return linhas;
+  });
+  const escrever=(t,{x=40,tam=11,fonte=normal,cor=preto,larg=515}={})=>{
+    for(const l of quebrar(t,fonte,tam,larg)){espaco(tam+5);pagina.drawText(l,{x,y,size:tam,font:fonte,color:cor});y-=tam+5}
+  };
+  nova();
+  escrever("DIÁRIO ALIMENTAR - "+estado.dia,{tam:18,fonte:negrito,cor:verde});
+  const dois=n=>String(n).padStart(2,"0");
+  escrever(`Salvo em ${dois(agora.getDate())}/${dois(agora.getMonth()+1)}/${agora.getFullYear()} às ${dois(agora.getHours())}:${dois(agora.getMinutes())}`,{tam:10});
+  for(const r of estado.refeicoes){
+    const itens=r.itens.filter(i=>i.a.trim());
+    if(!itens.length)continue;
+    espaco(60);y-=8;escrever(r.nome,{tam:12,fonte:negrito,cor:verde});
+    for(const i of itens){
+      const a=quebrar(i.a.trim(),normal,11,310),q=quebrar(i.q.trim(),normal,11,150);
+      const n=Math.max(a.length,q.length);
+      espaco(Math.min(n*15+4,700));
+      pagina.drawRectangle({x:40,y:y-1,width:10,height:10,borderColor:verde,borderWidth:1});
+      if(i.ok){pagina.drawLine({start:{x:42,y:y+4},end:{x:44.5,y:y+1},thickness:1.5,color:verde});
+               pagina.drawLine({start:{x:44.5,y:y+1},end:{x:49,y:y+8},thickness:1.5,color:verde})}
+      for(let k=0;k<n;k++){
+        espaco(16);
+        if(a[k])pagina.drawText(a[k],{x:60,y,size:11,font:normal,color:preto});
+        if(q[k])pagina.drawText(q[k],{x:390,y,size:11,font:normal,color:preto});
+        y-=15;
+      }
+      pagina.drawLine({start:{x:60,y:y+9},end:{x:555,y:y+9},thickness:.5,color:cinza});y-=2;
+    }
+  }
+  espaco(60);y-=8;escrever("Anotações",{tam:12,fonte:negrito,cor:verde});
+  escrever(estado.anotacoes.trim()||"-");
+  y-=8;escrever("Peso: "+(estado.peso.trim()?estado.peso.trim()+" kg":"-"),{fonte:negrito});
+  return doc.save();
+}
+
+DIAS.forEach(d=>$("dia").add(new Option(d)));
+estado=ler();desenhar();
+$("dia").onchange=()=>{estado.dia=$("dia").value;guardar()};
+$("anotacoes").oninput=()=>{estado.anotacoes=$("anotacoes").value;guardar()};
+$("peso").oninput=()=>{estado.peso=$("peso").value;guardar()};
+
+let confirmar;
+$("nova").onclick=()=>{
+  const b=$("nova");
+  if(confirmar){clearTimeout(confirmar);confirmar=null;b.textContent="Nova ficha";estado=novo();guardar();desenhar();$("aviso").textContent="Ficha limpa.";return}
+  b.textContent="Toque de novo para limpar";
+  confirmar=setTimeout(()=>{confirmar=null;b.textContent="Nova ficha"},4000);
+};
+
+$("salvar").onclick=async()=>{
+  const aviso=$("aviso");aviso.textContent="Gerando o PDF…";
+  try{
+    const agora=new Date(),dois=n=>String(n).padStart(2,"0");
+    const nome=`Diario ${dois(agora.getDate())}-${dois(agora.getMonth()+1)}-${agora.getFullYear()} ${dois(agora.getHours())}h${dois(agora.getMinutes())}m${dois(agora.getSeconds())}s.pdf`;
+    const url=URL.createObjectURL(new Blob([await gerarPdf(agora)],{type:"application/pdf"}));
+    el("a",{href:url,download:nome}).click();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    aviso.textContent="PDF gerado: "+nome+". Veja na pasta Downloads.";
+  }catch(e){aviso.textContent="Não foi possível gerar o PDF. Tente de novo."}
+};
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
